@@ -95,7 +95,11 @@ void main(){
   float skin = smoothstep(-0.260,-0.185,Cb)*(1.0-smoothstep(-0.010,0.058,Cb))
              * smoothstep(crLo, crLo+0.030, Cr)*(1.0-smoothstep(0.200,0.275,Cr));
   skin *= smoothstep(0.06,0.13,Y)*(1.0-smoothstep(0.93,0.995,Y));
-  skin *= 1.0 - smoothstep(0.52,0.62,satr);          // 饱和红布
+  // 饱和红布：satr=(mx-mn)/mx 把暗部暖色皮肤也抬到 0.6（阴影里相对饱和升高，
+  //  _BNT5498 眼镜男暗面颊 satr=0.607 被剔成 0）。剔除权重乘 max(hi, Cr门)：
+  //  · hi（亮支）：暗部高饱和=阴影皮肤 → 豁免（暗面颊 hi≈0）；亮部高饱和=金饰/红布 → 照剔
+  //  · Cr 门：暗红布/红披风阴影支 Cr 0.18~0.24 远高于阴影皮肤（≈0.12）→ 照剔
+  skin *= 1.0 - smoothstep(0.52,0.62,satr) * max(hi, smoothstep(0.150,0.210,Cr));
   skin *= mix(smoothstep(0.25,0.33,satr), 1.0, hi);  // 暗支的灰布下限
   // 相对本人面颊参考色的亮度窗：同色系衣服（棕披风/ scarf 带）比面颊暗 0.3 以上，
   // 真皮肤（含阴影脖子）最多暗 0.25 —— 比绝对亮度窗更能适应不同肤色的人
@@ -132,10 +136,11 @@ void main(){
   c = mix(c, cs, ss(m3.r)*spot*skin*bf);
 
   // 磨皮：强效抹平肤色不均，同时把毛孔级皮肤质感加回一部分（有磨皮但不整块同色）
-  // 不乘 bf：布本就平滑、磨皮在布上几乎不可见，而真脖子/胸口需要全强度
+  // 乘 bf：素色布上磨皮本就不可见，但带印花的布（拳套叶纹）会被逐像素肤色门的
+  //  斑驳 gate 抹出 speckle —— 身体区随 bf 衰减到 0.39；bf 对 t 连续，下巴处无分界线
   {
     vec3 fine = c - cs;
-    float sm = ss(m1.r) * skin;
+    float sm = ss(m1.r) * skin * bf;
     c = mix(c, cb, sm * 0.62);
     c += fine * sm * 0.32;
   }

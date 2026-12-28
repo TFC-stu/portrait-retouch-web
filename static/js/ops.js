@@ -707,7 +707,19 @@ export function buildFaceOps(face, prm, out, shY, others) {
     x: c.x + (P(i).x - c.x) * k, y: c.y + (P(i).y - c.y) * k,
   }));
   // 皮肤区：面部外扩 + 脖子梯形（每个元素为一个多边形）
-  out.masks.skin.push(expandPoly(OVAL, fc, 1.15));
+  // 凸包：landmark 拟合在暗光/遮挡半脸上可能把左侧轮廓点塌到脸中线上（实测 _BNT5498
+  // 眼镜男），expandPoly 直接得到月牙多边形 → 皮肤蒙版缺半张脸（美白/磨皮不生效）。
+  // 脸椭圆本身是凸的，凸包还原；正常脸环已凸，凸包=原环，无副作用。
+  const hull = (pts) => {
+    const p = pts.slice().sort((a, b2) => a.x - b2.x || a.y - b2.y);
+    const cross = (o, a, b2) => (a.x - o.x) * (b2.y - o.y) - (a.y - o.y) * (b2.x - o.x);
+    const lo = [], up = [];
+    for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+    for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+    lo.pop(); up.pop();
+    return lo.concat(up);
+  };
+  out.masks.skin.push(hull(expandPoly(OVAL, fc, 1.15)));
   const jawL = P(172), jawR = P(397);
   // 脖子=上宽下窄的梯形：以前是 jaw*1.15 的宽矩形，把两侧披风/衣领也盖进去，
   // 与皮肤同色的布靠肤色检测剔不掉 —— 收窄到 jaw*0.95→0.60、高 0.88faceH，

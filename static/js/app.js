@@ -212,6 +212,7 @@ function rebuildAll(im) {
     maskC2.width = renderer.maskW; maskC2.height = renderer.maskH;
     maskC3.width = renderer.maskW; maskC3.height = renderer.maskH;
   }
+  window.__faceData = faceData;   // 调试探针
   drawMaskCanvases(maskC1, maskC2, maskC3, renderer.imgW, renderer.imgH, faceData);
   renderer.updateMasks(maskC1, maskC2, maskC3);
   // 每张脸的皮肤参考色（面颊补丁平均）：着色器据此剔除"比本人面颊暗一大截"的

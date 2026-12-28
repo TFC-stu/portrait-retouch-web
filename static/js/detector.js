@@ -1,6 +1,6 @@
 // MediaPipe 人脸/人体关键点检测（每张图片仅运行一次）
 // 大图采用 分块检测+合并去重，解决宽幅合影中小脸漏检问题
-let vision = null, faceLM = null, poseLM = null;
+let vision = null, faceLM = null, faceLM2 = null, poseLM = null;
 let loadPromise = null;
 
 const VENDOR = '/static/vendor/mediapipe';
@@ -9,20 +9,28 @@ async function loadModels(onProgress) {
   vision = await import(VENDOR + '/vision_bundle.mjs');
   const fileset = await vision.FilesetResolver.forVisionTasks(VENDOR);
   onProgress && onProgress('正在初始化人脸识别…');
-  const faceOpts = (delegate) => ({
+  const faceOpts = (conf, delegate) => ({
     baseOptions: { modelAssetPath: VENDOR + '/face_landmarker.task', delegate },
     runningMode: 'IMAGE',
     numFaces: 10,
-    minFaceDetectionConfidence: 0.35,
-    minFacePresenceConfidence: 0.35,
+    minFaceDetectionConfidence: conf,
+    minFacePresenceConfidence: conf,
     outputFaceBlendshapes: false,
     outputFacialTransformationMatrixes: false,
   });
+  // 双阈值并检：MediaPipe 内部 ROI 选择与阈值非单调——0.35 能检出的脸在 0.2 下
+  // 可能反而落空（_BNT5465 左边缘脸），0.2 才能捡回暗光/侧脸（_BNT5498 眼镜男）。
+  // 两档各跑一遍取并集，NMS 去重；0.2 档带来的误检（拳头当脸）由宽高比+骨架配对过滤兜底。
+  faceLM2 = null;
   try {
-    faceLM = await vision.FaceLandmarker.createFromOptions(fileset, faceOpts('GPU'));
+    faceLM = await vision.FaceLandmarker.createFromOptions(fileset, faceOpts(0.35, 'GPU'));
+    try { faceLM2 = await vision.FaceLandmarker.createFromOptions(fileset, faceOpts(0.2, 'GPU')); }
+    catch (e) { console.warn('低阈值实例创建失败', e); }
   } catch (e) {
     console.warn('GPU delegate 失败，改用 CPU', e);
-    faceLM = await vision.FaceLandmarker.createFromOptions(fileset, faceOpts('CPU'));
+    faceLM = await vision.FaceLandmarker.createFromOptions(fileset, faceOpts(0.35, 'CPU'));
+    try { faceLM2 = await vision.FaceLandmarker.createFromOptions(fileset, faceOpts(0.2, 'CPU')); }
+    catch (e2) { console.warn('低阈值实例创建失败', e2); }
   }
   onProgress && onProgress('正在初始化人体识别…');
   const poseOpts = (delegate) => ({
@@ -71,11 +79,13 @@ async function normalizeBitmap(bitmap) {
   }
 }
 
-// 在一块 ImageBitmap 上检测，返回全局坐标的脸列表
+// 在一块 ImageBitmap 上检测，返回全局坐标的脸列表（0.35 与 0.2 两档并集）
 function detectOnBitmap(bitmap, ox, oy, tile, tag) {
-  try {
-    const res = faceLM.detect(bitmap);
-    const faces = [];
+  const faces = [];
+  for (const lm of [faceLM, faceLM2]) {
+    if (!lm) continue;
+    let res = null;
+    try { res = lm.detect(bitmap); } catch (e) { console.warn('检测失败', e); }
     if (res && res.faceLandmarks) {
       for (const lms of res.faceLandmarks) {
         // z 保留（与 x 同比例归一化），用于 3D 重塑的立体旋转
@@ -93,11 +103,8 @@ function detectOnBitmap(bitmap, ox, oy, tile, tag) {
         faces.push({ lm: pts, box, clipped, tag });
       }
     }
-    return faces;
-  } catch (e) {
-    console.warn('分块检测失败', e);
-    return [];
   }
+  return faces;
 }
 
 function mergeFaces(all) {
@@ -221,7 +228,60 @@ export async function analyzeImage(bitmap) {
     }
     if (!dup) kept.push(ps);
   }
-  return { faces, poses: kept };
+
+  // ---- 误检过滤：拳头/物件/背景被 landmark 套成"脸"（低阈值 0.2 并检带进来的） ----
+  //  线索1 宽高比：真脸关键点框 w/h ≈ 0.7~0.92（正/侧/俯仰），拳头指节套出的网格
+  //        接近正方（实测 _BNT5498 拳头 wh≈1.02~1.05，真脸 0.79~0.85）；
+  //  线索2 骨架配对：真脸中心应落在某副骨架肩线水平外扩 0.25 肩宽、肩中点上方
+  //        1.8 倍脸高 ~ 肩中点下 0.15 倍脸高的范围内（脸中心几乎总在肩线之上；
+  //        _BNT5498 拳头恰在眼镜男肩柱前，下缘放宽到 0.8 脸高就会把它配成他的脸）；
+  //        暗光/侧脸真脸靠"脸纵向切片补检骨架"配对（_BNT5498 眼镜男 skin 仅 0.18、
+  //        _BNT5465 左边缘脸 0.10，都靠补检到的骨架保住）；
+  //  线索3 肤色占比：中心 60% 区域 YCbCr 肤色像素占比；无骨架配对 + 占比低 →
+  //        物件误检（_BNT5479 镜框雕花 wh=0.85、skin=0.49、无配对 → 丢；
+  //        真脸无配对时 skin 实测 ≥0.6）。
+  const pairPose = (f) => {
+    const cx = f.box.x + f.box.w / 2, cy = f.box.y + f.box.h / 2, fh = Math.max(f.box.h, 1);
+    return kept.some(ps => {
+      const m = midSh(ps), w2 = shW(ps);
+      const spanL = Math.min(ps.pts.shoulderL.x, ps.pts.shoulderR.x) - w2 * 0.25;
+      const spanR = Math.max(ps.pts.shoulderL.x, ps.pts.shoulderR.x) + w2 * 0.25;
+      return cx > spanL && cx < spanR &&
+        cy > ps.pts.nose.y - fh * 1.8 && cy < m.y + fh * 0.15;
+    });
+  };
+  const scv = document.createElement('canvas'); scv.width = 24; scv.height = 24;
+  const sg = scv.getContext('2d', { willReadFrequently: true });
+  const skinRatio = (f) => {
+    const w = f.box.w * 0.6, h = f.box.h * 0.6;
+    const x = f.box.x + (f.box.w - w) / 2, y = f.box.y + (f.box.h - h) / 2;
+    if (w < 8 || h < 8) return 1;
+    try { sg.drawImage(src, x, y, w, h, 0, 0, 24, 24); } catch (e) { return 1; }
+    const d = sg.getImageData(0, 0, 24, 24).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+      const Y = 0.299 * r + 0.587 * g + 0.114 * b;
+      const Cr = 0.5 * r - 0.418688 * g - 0.081312 * b;
+      const Cb = -0.168736 * r - 0.331264 * g + 0.5 * b;
+      if (Y > 0.2 && Cr > 0.02 && Cr < 0.2 && Cb > -0.06 && Cb < 0.14) n++;
+    }
+    return n / 576;
+  };
+  const faces2 = faces.filter(f => {
+    const wh = f.box.w / Math.max(f.box.h, 1);
+    if (wh > 0.95) {
+      if (pairPose(f)) return true;
+      console.warn('[FACEFILTER] drop wh', JSON.stringify(f.box), wh.toFixed(2));
+      return false;
+    }
+    if (!pairPose(f) && skinRatio(f) < 0.55) {
+      console.warn('[FACEFILTER] drop skin', JSON.stringify(f.box), skinRatio(f).toFixed(2));
+      return false;
+    }
+    return true;
+  });
+  return { faces: faces2, poses: kept };
   } finally {
     // 仅释放归一化副本；调用方传入的位图仍用于显示，不可关闭
     if (src !== bitmap && typeof src.close === 'function') src.close();
