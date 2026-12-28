@@ -10,6 +10,10 @@ testimg/
 测试记录/
 out_*.txt
 
+# 文本文档（介绍/量程说明，不入库）
+/list.txt
+/介绍.txt
+
 # 旧版备份
 static/js 备份/
 static/js 备份2/
