@@ -252,6 +252,8 @@ export async function analyzeImage(bitmap) {
   };
   const scv = document.createElement('canvas'); scv.width = 24; scv.height = 24;
   const sg = scv.getContext('2d', { willReadFrequently: true });
+  const sq = document.createElement('canvas'); sq.width = 48; sq.height = 48;
+  const sqg = sq.getContext('2d', { willReadFrequently: true });
   const skinRatio = (f) => {
     const w = f.box.w * 0.6, h = f.box.h * 0.6;
     const x = f.box.x + (f.box.w - w) / 2, y = f.box.y + (f.box.h - h) / 2;
@@ -281,7 +283,42 @@ export async function analyzeImage(bitmap) {
     }
     return true;
   });
-  return { faces: faces2, poses: kept };
+
+  // ---- 焦点过滤：虚化背景的脸不需要识别（用户要求），按清晰度剔除 ----
+  //  清晰度 = 脸框中心 60% 区域灰度 |拉普拉斯| 均值，再除以 RMS 对比度（散焦糊脸高频
+  //  能量骤降，归一化后与构图/明暗无关）。22 张脸实测：清晰脸 ≥0.738 × 本图最佳，
+  //  虚化背景脸 ≤0.661（_BNT5498 眼镜男 0.661、_BNT5507 f1 0.394、_BNT5385 f1 0.459）。
+  //  规则：归一化清晰度 <0.7×最佳 且 高频比 <0.85×最佳 → 剔除（后者保底救回
+  //  高对比场景里偏软的真脸）；全糊合影仍保留最清晰的脸
+  const sharpOf = (f) => {
+    const w = Math.max(8, f.box.w * 0.6), h = Math.max(8, f.box.h * 0.6);
+    const x = Math.max(0, f.box.x + (f.box.w - w) / 2), y = Math.max(0, f.box.y + (f.box.h - h) / 2);
+    const w2 = Math.min(w, src.width - x), h2 = Math.min(h, src.height - y);
+    if (w2 < 8 || h2 < 8) return [1, 1];
+    try { sqg.drawImage(src, x, y, w2, h2, 0, 0, 48, 48); } catch (e) { return [1, 1]; }
+    const d = sqg.getImageData(0, 0, 48, 48).data;
+    const lum = i => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    let mean = 0, m2 = 0;
+    for (let i = 0; i < 48 * 48; i++) { const l = lum(i * 4); mean += l; m2 += l * l; }
+    mean /= 48 * 48;
+    const rms = Math.sqrt(Math.max(1e-3, m2 / (48 * 48) - mean * mean));
+    let acc = 0, n = 0;
+    for (let yy = 1; yy < 47; yy++) for (let xx = 1; xx < 47; xx++) {
+      const i = (yy * 48 + xx) * 4;
+      acc += Math.abs(4 * lum(i) - lum(i - 4) - lum(i + 4) - lum(i - 192) - lum(i + 192));
+      n++;
+    }
+    return [acc / n / rms, acc / n];   // [归一化清晰度, 高频均值]
+  };
+  const scores = faces2.map(sharpOf);
+  const bestN = scores.reduce((a, s) => Math.max(a, s[0]), 0);
+  const bestL = scores.reduce((a, s) => Math.max(a, s[1]), 0);
+  const faces3 = faces2.filter((f, i) => {
+    if (scores[i][0] >= bestN * 0.7 || scores[i][1] >= bestL * 0.85) return true;
+    console.warn('[FACEFILTER] drop blur', JSON.stringify(f.box), 'sharp=' + scores[i][0].toFixed(2) + '/' + bestN.toFixed(2));
+    return false;
+  });
+  return { faces: faces3, poses: kept };
   } finally {
     // 仅释放归一化副本；调用方传入的位图仍用于显示，不可关闭
     if (src !== bitmap && typeof src.close === 'function') src.close();
