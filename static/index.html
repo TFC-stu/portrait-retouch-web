@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人像美容修图</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">人像美容修图 <span id="serverUrls"></span></div>
+  <div class="btn-group">
+    <button id="btnImport">导入图片</button>
+    <button id="btnSave" disabled>保存图片</button>
+    <button id="btnBatch" disabled>批量保存图片</button>
+    <button id="btnClear" class="ghost">清除图片列表</button>
+    <input id="fileInput" type="file" accept="image/*" multiple hidden>
+  </div>
+  <div class="btn-group">
+    <button id="btnFit" class="mode" title="适应窗口">适应窗口</button>
+    <button id="btnOne" class="mode" title="1:1 像素">1:1</button>
+    <button id="btnCompare" title="按住查看原图，松开恢复">对比原图</button>
+  </div>
+  <div id="progress"></div>
+  <div id="status">就绪</div>
+</header>
+
+<aside id="left">
+  <div class="panel-title">调整项目
+    <span>
+      <button id="btnResetFace" class="ghost small" title="当前选中脸的全部参数归零">本脸归零</button>
+      <button id="btnResetAll" class="ghost small" title="所有脸所有参数归零">全部归零</button>
+    </span>
+  </div>
+  <div class="preset-bar">
+    <button id="btnSavePreset" title="将当前脸参数保存到服务器">保存参数</button>
+    <button id="btnExportPreset" title="导出当前脸参数为文件">导出</button>
+    <button id="btnImportPreset" title="导入参数文件套用">导入参数</button>
+    <input id="presetFile" type="file" accept=".json,application/json" hidden>
+  </div>
+  <div class="preset-bar">
+    <select id="presetSelect" title="已保存的参数组（每组保存的是一张脸的参数）"><option value="">— 选择参数组 —</option></select>
+    <button id="btnApplyPreset" title="把所选参数组套用到当前选中的脸，滑条立即同步">套用</button>
+    <button id="btnDelPreset" class="ghost small">删除</button>
+  </div>
+  <label class="apply-scope">
+    <input type="checkbox" id="applyAllFaces" title="不勾选时只套用到当前选中的那张脸"> 套用到本图所有脸
+    <input type="checkbox" id="applyAllImages" title="所有图片都套用；还没识别人脸的图片会在识别完成后自动套用"> 套用到所有图片
+  </label>
+  <div id="sliders"></div>
+</aside>
+
+<main id="center">
+  <div id="targetBar">
+    <span class="label">调整目标：</span>
+    <div id="targetChips"><span class="chip none">未识别人脸</span></div>
+  </div>
+  <div id="canvasWrap">
+    <canvas id="canvas"></canvas>
+    <canvas id="overlay"></canvas>
+    <div id="dropHint">松开鼠标导入图片</div>
+    <div id="spinner" hidden><div class="spin"></div><div id="spinText">处理中…</div></div>
+    <div id="emptyHint">点击「导入图片」添加照片（也可直接拖拽图片到窗口）</div>
+    <div id="zoomInfo"></div>
+  </div>
+</main>
+
+<footer id="filmstrip">
+  <div class="strip" id="strip"></div>
+</footer>
+
+<div id="toast" hidden></div>
+
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
