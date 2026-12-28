@@ -57,7 +57,7 @@ python server.py
 
 ## 参数一览
 
-滑块默认量程 −100~100，`0~100` 与开关在表中标注；物理量程与 `list.txt` 一一对应
+滑块默认量程 −100~100，`0~100` 与开关在表中标注；物理量程按参数语义换算
 （如眼睛大小 ±10%、鼻子大小 2/3~1.5 倍、去双下巴沿下颌弧压窄褶皱圈等）。
 
 | 分组 | 参数 |
@@ -129,15 +129,32 @@ python server.py
 ## 目录结构
 
 ```
-server.py                     服务端（标准库 http.server）
-start_web.bat                 一键启动
-list.txt                      参数物理量程说明
-static/index.html             页面骨架
-static/style.css              样式
-static/js/*.js                前端模块（见上表）
-static/vendor/mediapipe/      离线模型与 WASM（运行不需要外网）
-.data/presets/                参数组（运行时生成，不入库）
-R:\myxiuxiu\uploads|output\   上传图片缓存 / 成品输出（运行时生成）
+server.py                              服务端：标准库 http.server 静态托管 + API
+                                      （/api/images 列表、上传、删除、保存输出、presets 读写）
+start_web.bat                          一键启动（python server.py）
+static/index.html                      页面骨架：预览 canvas、overlay、左列面板、底部缩略图条
+static/style.css                       暗色界面样式（面板/滑块/缩略图/弹层）
+static/js/app.js                       主控：图片列表与状态、重建调度（rAF 合帧）、脸↔骨架贪心配对、
+                                      逐脸面颊参考色采样、保存/批量保存、参数套用
+static/js/detector.js                  MediaPipe WASM 模型加载 + 脸(478点)/人体(33点)检测，
+                                      宽幅合影分块检测再合并去重
+static/js/ops.js                       各参数的位移控制点组（3D重塑/脸型/五官/全身）+ 蒙版多边形
+                                      构建（脸 OVAL 外扩、脖子梯形、眼睛/黑眼圈/嘴部区域）
+static/js/renderer.js                  WebGL2 渲染器：位移场 splat/解算、大/小半径双边滤波、
+                                      蒙版模糊+随场变形、FS_COMPOSE 合成着色器、renderFull 全尺寸读回
+static/js/masks.js                     三张蒙版画布绘制（强度通道/皮肤区域/身体旗标）+ 多人 Voronoi 领地裁剪
+static/js/view.js                      预览交互：滚轮缩放（适应↔1:1 吸附）、中键平移、人脸框 overlay 绘制
+static/js/ui.js                        左列滑块分组 UI：折叠展开、选中脸参数同步、量程与开关
+static/js/params.js                    参数定义：分组/子分组/默认值/量程
+static/js/landmarks.js                 关键点索引集（OVAL/MOUTH/EYE 等子多边形与特征点编号）
+static/vendor/mediapipe/
+  face_landmarker.task                 FaceLandmarker 模型（478 点）
+  pose_landmarker.task                 PoseLandmarker 模型（33 点）
+  vision_bundle.mjs                    MediaPipe Tasks Vision 的 JS 加载器
+  vision_wasm_internal.js/.wasm        WASM 运行时（SIMD 版）
+  vision_wasm_nosimd_internal.js/.wasm WASM 运行时（无 SIMD 回退版）
+.data/presets/                         运行时生成：参数组 JSON（保存/套用），不入库
+R:\myxiuxiu\uploads\ | output\         运行时生成：上传图片缓存 / 成品输出（R 盘不可达落到系统临时目录）
 ```
 
 ## 第三方组件
