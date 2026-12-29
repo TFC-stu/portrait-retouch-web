@@ -318,6 +318,56 @@ export async function analyzeImage(bitmap) {
     console.warn('[FACEFILTER] drop blur', JSON.stringify(f.box), 'sharp=' + scores[i][0].toFixed(2) + '/' + bestN.toFixed(2));
     return false;
   });
+
+  // ---- 下颌轮廓分解修正：下巴/下颌链点贴到颈部阴影褶皱上 ----
+  //  暗光/浓妆（如 _BNT5498 红发人白脸妆+下颌阴影）时 landmark 会把下巴尖/下颌链点
+  //  贴到下巴下方的颈阴影褶皱里（实测偏移约 20px），脸型类调整（下巴长短/尖下巴/
+  //  下颌角/V脸）把褶皱当轮廓横向推 → 下巴尖被抹出拖痕扭曲。沿各点竖直采样亮度：
+  //  点附近若有"上方亮 → 暗谷 → 谷下回升"的褶皱谷，把点抬到暗谷上缘（可见下颌缘）；
+  //  无明显暗谷（轮廓本已贴合，如同人 _BNT5466）不动。
+  const jawPts = [152, 148, 377, 176, 400, 149, 378, 150, 379, 136, 365, 172, 397, 58, 288];
+  const fixJawContour = (f) => {
+    const fh = Math.hypot(f.lm[10].x - f.lm[152].x, f.lm[10].y - f.lm[152].y) || f.box.h;
+    const cy0 = f.lm[152].y;
+    const H = 32;
+    const cv1 = document.createElement('canvas'); cv1.width = 1; cv1.height = H;
+    const g1 = cv1.getContext('2d', { willReadFrequently: true });
+    for (const i of jawPts) {
+      const p = f.lm[i];
+      const y0 = Math.max(0, p.y - fh * 0.10), y1 = Math.min(src.height - 1, p.y + fh * 0.10);
+      if (y1 - y0 < 8) continue;
+      g1.drawImage(src, Math.round(p.x), y0, 1, y1 - y0, 0, 0, 1, H);
+      const d = g1.getImageData(0, 0, 1, H).data;
+      const lum = k => 0.299 * d[k * 4] + 0.587 * d[k * 4 + 1] + 0.114 * d[k * 4 + 2];
+      // 谷 = 贴点最暗处（暗谷即颈部阴影褶皱）
+      let mi = -1, mv = 1e9;
+      for (let k = 0; k < H; k++) {
+        const y = y0 + (y1 - y0) * k / (H - 1);
+        if (Math.abs(y - p.y) > fh * 0.06) continue;
+        const v = lum(k);
+        if (v < mv) { mv = v; mi = k; }
+      }
+      if (mi < 0) continue;
+      let hi = 0;
+      for (let k = mi; k >= 0; k--) hi = Math.max(hi, lum(k));
+      if (hi - mv < 12) continue;                        // 无明显暗谷 → 轮廓本已贴合
+      let edge = mi;
+      const half = mv + (hi - mv) * 0.78;                 // 亮面颊/下巴球离开暗影斜坡的膝点=可见轮廓
+      while (edge > 0 && lum(edge) < half) edge--;        // 谷上缘 = 可见下颌缘
+      const dy = (y0 + (y1 - y0) * edge / (H - 1)) - p.y; // <0 = 上移
+      if (dy < -fh * 0.005 && dy > -fh * 0.06) p.y += dy;
+    }
+    // 箱随修正后的关键点重算（下巴尖不再让框底压到脖子褶皱上）
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const q of f.lm) {
+      if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x;
+      if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y;
+    }
+    f.box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    const moved = Math.round(cy0 - f.lm[152].y);
+    if (moved) console.warn('[FACEFILTER] jawfix', JSON.stringify(f.box), 'chinUp=' + moved);
+  };
+  faces3.forEach(fixJawContour);
   return { faces: faces3, poses: kept };
   } finally {
     // 仅释放归一化副本；调用方传入的位图仍用于显示，不可关闭
