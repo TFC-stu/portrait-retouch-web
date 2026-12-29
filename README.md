@@ -123,12 +123,12 @@ python server.py
 
 | 文件 | 职责 |
 |------|------|
-| `static/js/app.js` | 主控：状态/导入导出/渲染调度/重建/参数套用/保存批量 |
-| `static/js/detector.js` | MediaPipe 模型加载、脸/人体检测、宽幅分块合并 |
-| `static/js/ops.js` | 各参数的控制点位移组（脸型/五官/全身）+ 蒙版多边形构建 |
-| `static/js/renderer.js` | WebGL2：位移场 splat/解算、双边滤波、蒙版模糊+变形、合成着色器、全尺寸读回 |
-| `static/js/masks.js` | 三张蒙版画布绘制 + Voronoi 领地 |
-| `static/js/view.js` | 平移缩放/人脸框 overlay |
+| `static/js/app.js` | 主控：状态/导入导出/渲染调度/重建/脸↔骨架配对/面颊参考色/身体几何/参数套用/保存批量 |
+| `static/js/detector.js` | MediaPipe 模型加载、脸/人体检测、宽幅分块合并、双阈值并检、误检过滤、焦点过滤 |
+| `static/js/ops.js` | 各参数的控制点位移组（3D重塑/脸型/五官/全身）+ 颈肩保护钉 + 蒙版多边形构建 |
+| `static/js/renderer.js` | WebGL2：位移场 splat/解算、双边滤波、蒙版模糊+变形、合成着色器（肤色门/身体区）、全尺寸读回 |
+| `static/js/masks.js` | 三张蒙版画布绘制（强度通道/身体旗标）+ Voronoi 领地 |
+| `static/js/view.js` | 平移缩放/人脸框与骨架 overlay |
 | `static/js/ui.js` | 左列滑块分组 UI |
 | `static/js/params.js` | 参数定义与量程 |
 | `static/js/landmarks.js` | 关键点索引集（OVAL/MOUTH/EYE…） |
@@ -145,33 +145,42 @@ python server.py
 ## 目录结构
 
 ```
-server.py                              服务端：标准库 http.server 静态托管 + API
-                                      （/api/images 列表、上传、删除、保存输出、presets 读写）
+server.py                              服务端：标准库 http.server 静态托管 + 图片/参数/成品 API
+                                      （/api/images 列表与上传删除、/api/save 输出成品、
+                                        /api/preset/* 参数组读写；代码文件 no-store 不缓存，
+                                        改完前端代码刷新页面即生效，无需重启）
 start_web.bat                          一键启动（python server.py）
-static/index.html                      页面骨架：预览 canvas、overlay、左列面板、底部缩略图条
-static/style.css                       暗色界面样式（面板/滑块/缩略图/弹层）
-static/js/app.js                       主控：图片列表与状态、重建调度（rAF 合帧）、脸↔骨架贪心配对、
-                                      逐脸面颊参考色采样、保存/批量保存、参数套用
+static/index.html                      页面骨架：预览 canvas、人脸框 overlay、左列参数面板、底部缩略图条
+static/style.css                       暗色界面样式（面板/滑块/折叠分组/缩略图条/弹层）
+static/js/app.js                       主控：图片列表与状态、识别调度与 rAF 合帧重建、
+                                      脸↔骨架贪心配对、逐脸面颊参考色采样（肤色门 uniform）、
+                                      身体几何构建（躯干四边形/肢体胶囊）、参数保存/套用/批量导出
 static/js/detector.js                  MediaPipe WASM 模型加载 + 脸(478点)/人体(33点)检测；
                                       宽幅合影分块检测再合并去重；0.35/0.2 双阈值并检
-                                      （暗光/侧脸靠低阈值捡回）+ 误检过滤（宽高比/骨架配对/肤色占比）
-                                      + 焦点过滤（虚化背景脸不识别）
-static/js/ops.js                       各参数的位移控制点组（3D重塑/脸型/五官/全身）+ 蒙版多边形
-                                      构建（脸 OVAL 外扩、脖子梯形、眼睛/黑眼圈/嘴部区域）
-static/js/renderer.js                  WebGL2 渲染器：位移场 splat/解算、大/小半径双边滤波、
-                                      蒙版模糊+随场变形、FS_COMPOSE 合成着色器、renderFull 全尺寸读回
-static/js/masks.js                     三张蒙版画布绘制（强度通道/皮肤区域/身体旗标）+ 多人 Voronoi 领地裁剪
-static/js/view.js                      预览交互：滚轮缩放（适应↔1:1 吸附）、中键平移、人脸框 overlay 绘制
+                                      （暗光/侧脸靠低阈值捡回）；三重误检过滤（关键点框宽高比、
+                                      骨架配对、肤色占比）剔除拳头/物件假脸；焦点过滤
+                                      （归一化清晰度比）剔除虚化背景脸
+static/js/ops.js                       各参数的位移控制点组（3D重塑/脸型/五官/全身美型）；
+                                      颈肩/群像保护钉（保护环起点 0.32 脸高下限，防肩线贴脸时
+                                      钉死下巴尖）；蒙版多边形构建（脸 OVAL 凸包外扩、
+                                      脖子梯形、眼睛/亮眼/黑眼圈/嘴部区域）
+static/js/renderer.js                  WebGL2 渲染器：位移场 splat 归一化解算、大/小半径双边滤波、
+                                      蒙版模糊+随场变形、FS_COMPOSE 合成着色器（YCbCr 肤色门 +
+                                      逐脸面颊亮度窗 + 身体区剔除窗/衰减斜坡）、renderFull 全尺寸读回
+static/js/masks.js                     三张 RGBA 蒙版画布绘制（磨皮/美白/红润、冷色/亮眼/黑眼圈、
+                                      祛斑/牙白/身体旗标，强度走 RGB 通道）+ 多人 Voronoi 领地裁剪
+static/js/view.js                      预览交互：滚轮缩放（适应↔1:1 吸附）、中键拖动平移、
+                                      人脸框/骨架 overlay 绘制
 static/js/ui.js                        左列滑块分组 UI：折叠展开、选中脸参数同步、量程与开关
-static/js/params.js                    参数定义：分组/子分组/默认值/量程
-static/js/landmarks.js                 关键点索引集（OVAL/MOUTH/EYE 等子多边形与特征点编号）
+static/js/params.js                    参数定义：分组/子分组/默认值/量程（与 list.txt 一致）
+static/js/landmarks.js                 MediaPipe 478 关键点索引集（OVAL 轮廓环/嘴/眼/眉等子多边形）
 static/vendor/mediapipe/
-  face_landmarker.task                 FaceLandmarker 模型（478 点）
-  pose_landmarker.task                 PoseLandmarker 模型（33 点）
+  face_landmarker.task                 FaceLandmarker 模型（478 点人脸网格）
+  pose_landmarker.task                 PoseLandmarker 模型（33 点人体骨架）
   vision_bundle.mjs                    MediaPipe Tasks Vision 的 JS 加载器
   vision_wasm_internal.js/.wasm        WASM 运行时（SIMD 版）
-  vision_wasm_nosimd_internal.js/.wasm WASM 运行时（无 SIMD 回退版）
-.data/presets/                         运行时生成：参数组 JSON（保存/套用），不入库
+  vision_wasm_nosimd_internal.js/.wasm WASM 运行时（无 SIMD 兼容回退版）
+.data/presets/                         运行时生成：参数组 JSON（保存/套用/导入导出），不入库
 R:\myxiuxiu\uploads\ | output\         运行时生成：上传图片缓存 / 成品输出（R 盘不可达落到系统临时目录）
 ```
 
