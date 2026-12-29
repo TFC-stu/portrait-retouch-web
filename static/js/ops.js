@@ -83,7 +83,10 @@ export function buildFaceOps(face, prm, out, shY, others) {
   b.basePins(() => {
     // 颈肩/胸前轮廓连接处保护：按实际肩线自适应（短脖子同样有效），权重渐增=过渡自然
     const rawNeck = (typeof shY === 'number' && isFinite(shY)) ? shY - chin.y : faceH * 0.35;
-    const neckH = Math.max(faceH * 0.16, Math.min(faceH * 0.95, rawNeck));
+    // 颈肩保护环的起点至少离下巴 0.32脸高：肩线贴脸（披风领口被当肩/短脖子）时
+    // 环会从下巴下方 0.07脸高 就开始钉，把下巴尖连同下颌缘一起钉死 → 调下巴类参数
+    // 下巴尖不动、轮廓被拧（_BNT5498 红发人 pose 肩线离下巴仅 107px）
+    const neckH = Math.max(faceH * 0.32, Math.min(faceH * 0.95, rawNeck));
     const rings = [[0.45, 6], [0.62, 25], [0.85, 70], [1.15, 110], [1.55, 110]];
     for (const [t, w] of rings) {
       for (const dx of [-0.95, -0.6, -0.28, 0, 0.28, 0.6, 0.95]) {
